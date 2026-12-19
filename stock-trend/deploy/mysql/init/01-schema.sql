@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS trend_analysis_daily (
     KEY idx_market_state (market_state)
 ) ENGINE=InnoDB COMMENT='趋势分析预计算';
 
--- 模型注册中心（结构复用 cny-yield）
+-- 模型注册中心
 CREATE TABLE IF NOT EXISTS model_registry (
     model_id        VARCHAR(32)  NOT NULL COMMENT '如 lstm_attn_v1 / xgb_v1 / mom_rule',
     model_type      VARCHAR(16)  NOT NULL COMMENT 'MOM_RULE/MA_RULE/LOGISTIC/XGB/LSTM/CNN_LSTM/LSTM_ATTN/TRANSFORMER',
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS model_registry (
     PRIMARY KEY (model_id)
 ) ENGINE=InnoDB COMMENT='模型注册中心';
 
--- 实验记录（可复现性绑定，结构复用 cny-yield）
+-- 实验记录（复现信息）
 CREATE TABLE IF NOT EXISTS experiment_record (
     exp_id               BIGINT       NOT NULL AUTO_INCREMENT,
     model_id             VARCHAR(32)  NOT NULL,
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS prediction_result (
     UNIQUE KEY uk_pred (stock_code, model_id, horizon, as_of_date)
 ) ENGINE=InnoDB COMMENT='预测结果';
 
--- 任务日志（结构复用 cny-yield）
+-- 任务日志
 CREATE TABLE IF NOT EXISTS task_log (
     id          BIGINT      NOT NULL AUTO_INCREMENT,
     task_type   VARCHAR(32) NOT NULL COMMENT 'DATA_UPDATE/BACKFILL/ANALYSIS/TRAIN/EVALUATE',

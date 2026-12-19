@@ -1,0 +1,11 @@
+**/__pycache__
+**/*.pyc
+.git/
+docs/
+artifact/
+*.parquet
+**/node_modules
+**/dist
+**/target
+**/.env
+portable/

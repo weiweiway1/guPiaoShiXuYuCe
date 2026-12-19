@@ -1,0 +1,21 @@
+*.bat text eol=crlf
+*.command text eol=lf
+*.sh text eol=lf
+*.docx binary
+*.gz binary
+*.pdf binary
+*.png binary
+*.mp4 binary
+*.parquet binary
+*.zip filter=lfs diff=lfs merge=lfs -text
+*.svg binary
+*.txt text eol=crlf
+requirements.txt text eol=lf
+*.csv text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.md text eol=lf
+*.vue text eol=lf
+*.min.js -diff
+*.html -diff

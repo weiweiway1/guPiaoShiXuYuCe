@@ -51,10 +51,16 @@ public class PredictService {
 
     @SuppressWarnings("unchecked")
     public Map<String, Object> predict(String stock, String model, int horizon, String asOf) {
+        requireActive(model);
         String key = cacheKey(stock, model, horizon, asOf);
 
-        // 1) 缓存命中（数据更新链统一重建，无 TTL）
-        String cached = redis.opsForValue().get(key);
+        // 1) 缓存命中（数据更新链统一重建，保留 24 小时）
+        String cached = null;
+        try {
+            if (key != null) cached = redis.opsForValue().get(key);
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn("预测缓存读取失败，改用即时推理: {}", e.getMessage());
+        }
         if (cached != null) {
             try {
                 Map<String, Object> data = objectMapper.readValue(cached, Map.class);
@@ -97,6 +103,8 @@ public class PredictService {
                 // 模型不存在/未 ACTIVE：明确错误，不重试不降级
                 throw new IllegalArgumentException(
                         "模型 " + model + " 不存在或未上线（h=" + horizon + "），请先在管理页激活");
+            } catch (org.springframework.web.client.HttpClientErrorException e) {
+                throw new IllegalArgumentException("请检查模型、预测期和基准日");
             } catch (org.springframework.web.client.RestClientException e) {
                 lastError = e; // 5xx 等其他服务端错误 → 幂等重试
                 log.warn("model-service 调用失败(第{}次): {}", attempt + 1, e.getMessage());
@@ -121,7 +129,7 @@ public class PredictService {
     private void persist(String key, Map<String, Object> data, String stock, String model, int horizon,
                          boolean persistDb) {
         try {
-            redis.opsForValue().set(key, objectMapper.writeValueAsString(data));
+            if (key != null) redis.opsForValue().set(key, objectMapper.writeValueAsString(data), Duration.ofHours(24));
         } catch (Exception e) {
             log.warn("缓存写入失败: {}", e.getMessage());
         }
@@ -147,9 +155,12 @@ public class PredictService {
      * 单次特征构造耗时数秒，走独立 60s 超时客户端（绕过单次预测 2s 即时口径），
      * 结果照常写缓存与结果表；单只失败不中断。 */
     public java.util.List<Map<String, Object>> predictBatch(String model, int horizon, java.util.List<String> stocks) {
+        requireActive(model);
+        if (horizon != 1 && horizon != 5 && horizon != 10) throw new IllegalArgumentException("预测期无效");
         org.springframework.web.client.RestClient slow = batchClient();
         java.util.List<Map<String, Object>> out = new java.util.ArrayList<>();
         for (String stock : stocks) {
+            String key = cacheKey(stock, model, horizon, null);
             try {
                 Map<String, Object> resp = slow.post()
                         .uri("/internal/predict")
@@ -161,7 +172,7 @@ public class PredictService {
                 if (data == null) throw new IllegalStateException("响应缺少 data");
                 data.put("from_cache", false);
                 data.put("degraded", false);
-                persist(cacheKey(stock, model, horizon, null), data, stock, model, horizon, true);
+                persist(key, data, stock, model, horizon, true);
                 out.add(data);
             } catch (Exception e) {
                 log.warn("批量预测 {} 失败: {}", stock, e.getMessage());
@@ -181,19 +192,30 @@ public class PredictService {
         return RestClient.builder().baseUrl(baseUrl).requestFactory(f).build();
     }
 
-    /** 数据更新链缓存失效（供 OpsService 调用）。 */
-    public void invalidateAll() {
-        try {
-            var keys = redis.keys("pred:*");
-            if (keys != null && !keys.isEmpty()) {
-                redis.delete(keys);
-            }
-        } catch (Exception e) {
-            log.warn("预测缓存清理失败: {}", e.getMessage());
+    private void requireActive(String model) {
+        if (registryMapper.activeCount(model) == 0) {
+            throw new IllegalArgumentException("模型不存在或未上线");
         }
     }
 
-    private static String cacheKey(String stock, String model, int horizon, String asOf) {
-        return "pred:" + stock + ":" + model + ":" + horizon + (asOf == null || asOf.isBlank() ? "" : ":" + asOf);
+    // 与 pipeline.jobs 共用版本号。旧请求只能写入旧版本，避免更新后的缓存被回填。
+    private static final String PREFIX = "pred:stocktrend:v2:";
+    public void invalidateAll() {
+        try {
+            redis.opsForValue().increment(PREFIX + "epoch");
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn("预测缓存版本切换失败: {}", e.getMessage());
+        }
+    }
+
+    private String cacheKey(String asset, String model, int horizon, String asOf) {
+        try {
+            String epoch = redis.opsForValue().get(PREFIX + "epoch");
+            return PREFIX + (epoch == null ? "0" : epoch) + ":" + asset + ":" + model + ":" + horizon
+                    + (asOf == null || asOf.isBlank() ? "" : ":" + asOf);
+        } catch (org.springframework.dao.DataAccessException e) {
+            log.warn("预测缓存不可用: {}", e.getMessage());
+            return null;
+        }
     }
 }

@@ -32,7 +32,7 @@ public class OpsService {
 
         SimpleClientHttpRequestFactory mf = new SimpleClientHttpRequestFactory();
         mf.setConnectTimeout(Duration.ofSeconds(2));
-        mf.setReadTimeout(Duration.ofSeconds(10)); // reload 异步语义，即时返回
+        mf.setReadTimeout(Duration.ofSeconds(180)); // 后台等待模型切换成功再淘汰旧缓存
         this.modelServiceClient = RestClient.builder().baseUrl(modelUrl).requestFactory(mf).build();
         this.predictService = predictService;
     }
@@ -45,8 +45,7 @@ public class OpsService {
                 .body(Map.of())
                 .retrieve()
                 .body(Map.class);
-        // 数据更新后预测缓存统一重建（pred:* 无 TTL，由更新链清理）
-        predictService.invalidateAll();
+        // 回补在后台执行，完成后由 pipeline 切换缓存版本。
         return resp == null ? Map.of() : resp;
     }
 
@@ -55,11 +54,12 @@ public class OpsService {
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
                 Map<String, Object> resp = modelServiceClient.post()
-                        .uri("/internal/reload")
+                        .uri("/internal/reload?wait=true")
                         .body(Map.of())
                         .retrieve()
                         .body(Map.class);
-                log.info("model-service reload 完成: {}", resp);
+                predictService.invalidateAll();
+                log.info("已调用模型重载接口: {}", resp);
             } catch (Exception e) {
                 log.warn("model-service reload 失败（服务重启后生效）: {}", e.getMessage());
             }

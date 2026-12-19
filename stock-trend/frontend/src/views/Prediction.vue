@@ -2,19 +2,6 @@
   <div>
     <!-- 三步引导表单 -->
     <el-card class="page-card pred-form" shadow="hover">
-      <template #header>
-        <span class="card-title">趋势预测</span>
-        <span class="text-muted" style="margin-left: 8px">三步完成：选股票 → 选模型 → 点预测</span>
-      </template>
-
-      <div class="steps" v-if="!hasResult">
-        <div class="step"><span class="step-num">1</span> 选择股票</div>
-        <div class="step-arrow">→</div>
-        <div class="step"><span class="step-num">2</span> 选择模型</div>
-        <div class="step-arrow">→</div>
-        <div class="step"><span class="step-num">3</span> 点击「开始预测」</div>
-      </div>
-
       <el-form inline label-position="top" class="pred-fields">
         <el-form-item label="股票名称或代码">
           <el-select v-model="form.stock_code" filterable placeholder="如：贵州茅台" style="width: 100%">
@@ -46,7 +33,7 @@
 
       <div class="mode-bar">
         <el-switch v-model="replayMode" :disabled="!cal.length" active-text="历史回放" />
-        <span class="text-muted">{{ replayMode ? '使用当前模型重算历史窗口，评估表现请查看逐折实验。' : '当前为实时预测：以最新交易日数据预测未来，要等未来交易日走完才能验证；想现在就看准不准，打开上面的开关选一个过去的日子' }}</span>
+        <span class="text-muted">{{ replayMode ? '使用当前模型重算历史窗口，评估表现请查看逐折实验。' : '以最新有效交易日为基准，切换条件自动重新预测。' }}</span>
         <el-button v-if="!replayMode" text type="primary" :loading="batchLoading" :disabled="!form.model_id" @click="doBatch">全股票池一键预测 ↗</el-button>
       </div>
       <div v-if="replayMode" class="replay-row">
@@ -71,24 +58,18 @@
       <el-row :gutter="16">
         <el-col :span="14">
           <el-card class="page-card result-hero" shadow="hover">
-            <div class="trend-banner" :class="result.trend_pred">
-              <div class="kpi-label">未来 {{ horizonText }} 预测结论</div>
-              <div class="banner-main">{{ trendText(result.trend_pred) }}</div>
+            <div class="trend-banner">
+              <span>{{ currentStockName }} · 未来 {{ horizonText }}</span>
+              <strong :class="dirClass(predDir)">{{ trendText(result.trend_pred) }}</strong>
             </div>
-            <div class="conclusion">{{ conclusion }}</div>
             <div class="prob-bar" aria-hidden="true">
-              <div class="prob-seg up" :style="{ width: pct(result.prob_up) }">
-                <span v-if="result.prob_up > 0.12">看涨 {{ pct(result.prob_up) }}</span>
-              </div>
-              <div class="prob-seg flat" :style="{ width: pct(result.prob_flat) }">
-                <span v-if="result.prob_flat > 0.12">震荡 {{ pct(result.prob_flat) }}</span>
-              </div>
-              <div class="prob-seg down" :style="{ width: pct(result.prob_down) }">
-                <span v-if="result.prob_down > 0.12">看跌 {{ pct(result.prob_down) }}</span>
-              </div>
+              <i v-for="item in probabilities" :key="item.name" :style="{ width:item.value, background:item.color }" />
             </div>
+            <div class="prob-labels"><span v-for="item in probabilities" :key="item.name">
+              <i :style="{ background:item.color }" />{{ item.name }} <b>{{ item.value }}</b>
+            </span></div>
             <div class="meta-row">
-              <span>基于 <b>{{ friendlyModel(result.model_id) }}</b> ｜ 数据截至 <b>{{ result.as_of_date }}</b></span>
+              <span><b>{{ result.model_id }}</b> · 数据截至 <b>{{ result.as_of_date }}</b></span>
               <span>
                 <el-tag v-if="!result.degraded && result.from_cache" size="small" type="info" effect="plain">缓存</el-tag>
                 <el-tag v-else-if="!result.degraded" size="small" type="success" effect="plain">即时推理</el-tag>
@@ -99,18 +80,12 @@
         </el-col>
         <el-col :span="10">
           <el-card class="page-card advice-card" shadow="hover">
-            <template #header><span class="card-title">参考建议</span></template>
-            <div class="advice" :class="advice.level">
-              <div class="advice-main">{{ advice.text }}</div>
-              <div class="advice-sub">{{ advice.detail }}</div>
-            </div>
+            <div class="kpi-label">累计对数收益中位数</div>
+            <div class="kpi-value" :class="dirClass(result.ret_pred)">{{ percent(result.ret_pred) }}</div>
             <div class="range">90% 预测区间 &nbsp; {{ percent(result.interval_low) }} 至 {{ percent(result.interval_high) }}</div>
-            <div class="advice-note" v-if="inconsistent">
-              模型信号不一致：趋势判断为「{{ trendText(result.trend_pred) }}」，但收益预估方向相反，说明把握不大
-            </div>
-            <div class="advice-risk">⚠ 仅用于学术研究，不构成投资建议</div>
+            <div class="replay-warn" v-if="inconsistent">分类与收益中位数方向不同，两项来自不同的预测任务。</div>
             <div class="model-metrics" v-if="modelMetrics">
-              <div class="kpi-label" style="margin-top: 8px">该模型样本外历史表现{{ modelMetrics.eval_period ? `（${modelMetrics.eval_period}）` : '' }}</div>
+              <div class="kpi-label" style="margin-top: 8px">样本外表现{{ modelMetrics.eval_period ? `（${modelMetrics.eval_period}）` : '' }}</div>
               <div class="metrics-row">
                 <span>准确率 <b>{{ modelMetrics.accuracy }}</b></span>
                 <span>Macro-F1 <b>{{ modelMetrics.macro_f1 }}</b></span>
@@ -123,16 +98,16 @@
       <!-- 真实对比 -->
       <el-card class="page-card verify-cta" v-if="result && form.as_of" shadow="hover">
         <div class="verify-cta-row">
-          <span class="card-title">预测准不准？</span>
+          <span class="card-title">历史回放对照</span>
           <el-button v-if="!showReal" type="success" size="large" :loading="realLoading" @click="showCompare">
-            看真实走势对比验证 →
+            对照实际走势
           </el-button>
           <el-button v-else type="warning" size="large" plain @click="hideCompare">隐藏对比</el-button>
         </div>
         <template v-if="showReal">
           <div v-if="verdict.state === 'none'" class="verify-summary text-muted">
             {{ result.as_of_date >= (cal[cal.length - 1] || '9999')
-              ? `这是数据快照的最后一天（${result.as_of_date}），之后的行情还没发生，暂时无法对比验证`
+              ? `快照截至 ${result.as_of_date}，没有后续行情`
               : '这一天之后没有这只股票的真实行情，无法对比' }}
           </div>
           <div v-else-if="verdict.state === 'pending'" class="verify-summary text-muted">
@@ -144,7 +119,7 @@
             <el-row :gutter="16" style="margin-top: 8px">
               <el-col :span="6"><div class="verify-kpi"><div class="kpi-label">模型预测</div><div :class="['kpi-value', dirClass(predDir)]">{{ trendText(result.trend_pred) }}</div></div></el-col>
               <el-col :span="6"><div class="verify-kpi"><div class="kpi-label">真实结果</div><div :class="['kpi-value', dirClass(realDir)]">{{ realText }}</div><div class="verify-sub">{{ realNote }}</div></div></el-col>
-              <el-col :span="6"><div class="verify-kpi"><div class="kpi-label">判定</div><div class="kpi-value" :class="verdict.state">{{ verdict.state === 'ok' ? '✓ 猜对了' : '✗ 猜错了' }}</div></div></el-col>
+              <el-col :span="6"><div class="verify-kpi"><div class="kpi-label">判定</div><div class="kpi-value" :class="verdict.state">{{ verdict.state === 'ok' ? '✓ 命中' : '✗ 未命中' }}</div></div></el-col>
               <el-col :span="6"><div class="verify-kpi"><div class="kpi-label">幅度偏差</div><div class="kpi-value">{{ retDiff }}</div></div></el-col>
             </el-row>
           </template>
@@ -171,7 +146,7 @@
         </el-col>
         <el-col :span="9">
           <div class="chart-cap kpi-label">
-            基准日 <b class="cap-date">{{ result?.as_of_date || '—' }}</b> 附近放大：之前 {{ insetDays }} 个交易日 + 预测段（重点看这里）
+            基准日 <b class="cap-date">{{ result?.as_of_date || '—' }}</b> 附近放大：之前 {{ insetDays }} 个交易日 + 预测段
           </div>
           <div ref="zoomEl" class="chart-box tall"></div>
         </el-col>
@@ -180,7 +155,7 @@
         这个日期之前没有该股票的完整行情（上市不足约 60 个交易日），请换一个更晚的日期
       </div>
       <div class="text-muted" v-if="showReal && realData.dates.length" style="margin-top: 4px">
-        对比口径：只比较基准日之后 {{ result?.horizon }} 个交易日，实际结果按过去 60 个有效交易日的波动率划分三类（图上带 * 的日期为尚未发生的预估工作日）
+        对比口径：只比较基准日之后 {{ result?.horizon }} 个交易日（图上带 * 的日期为尚未发生的预估工作日）
       </div>
     </el-card>
 
@@ -191,7 +166,7 @@
 import { reactive, ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { actualTrend, percent, priceAt, stateBands } from '../lib/stocks'
-import { latestRequest, finite } from '../lib/market'
+import { latestRequest, finite, format } from '../lib/market'
 import { ElMessage } from 'element-plus'
 import api from '../api'
 import { useAppStore } from '../stores/app'
@@ -204,8 +179,6 @@ const initialH = [1,5,10].includes(+query.h) ? +query.h : 5
 const form = reactive({ stock_code: stock, model_id: '', horizon: initialH, as_of: null })
 const failed = ref(false)
 const result = ref(null)
-// 首次拿到结果前展示三步引导；之后的自动重预测不再把引导显示出来
-const hasResult = ref(false)
 const hist = reactive({ dates: [], closes: [], rets: [], states: [] })
 const loading = ref(false)
 
@@ -247,7 +220,11 @@ const friendlyModel = (id) => {
   return (key ? MODEL_NAMES[key] : id) + `（${id}）`
 }
 const trendText = (t) => ({ UP: '上涨', DOWN: '下跌', FLAT: '震荡' }[t] || t)
-const pct = (v) => (v * 100).toFixed(0) + '%'
+const probabilities = computed(() => [
+  { name:'上涨', value:format(result.value.prob_up * 100, 1, '%'), color:'var(--up)' },
+  { name:'震荡', value:format(result.value.prob_flat * 100, 1, '%'), color:'#8a9cb8' },
+  { name:'下跌', value:format(result.value.prob_down * 100, 1, '%'), color:'var(--down)' },
+])
 const horizonText = computed(() => ({ 1: '1 个交易日', 5: '5 个交易日（约 1 周）', 10: '10 个交易日（约 2 周）' }[result.value?.horizon || form.horizon]))
 
 // ---- 交易日历（HS300 指数日期；用于约束回放日期与预估未来工作日）----
@@ -316,47 +293,11 @@ const modelMetrics = computed(() => {
   } catch { return null }
 })
 
-// ---- 结论与建议 ----
-const conclusion = computed(() => {
-  const r = result.value
-  if (!r) return ''
-  const ret = percent(r.ret_pred)
-  const band = `预估区间 ${percent(r.interval_low)} ~ ${percent(r.interval_high)}`
-  if (r.trend_pred === 'UP') return `模型预计${horizonText.value}上涨约 ${ret}（${band}）`
-  if (r.trend_pred === 'DOWN') return `模型预计${horizonText.value}下跌约 ${ret}（${band}）`
-  return `模型预计${horizonText.value}以震荡为主（预期收益 ${ret}，${band}）`
-})
-
 // 趋势分类头与收益路径头各自独立输出：方向相反时不能当成有把握的结论展示
 const inconsistent = computed(() => {
   const r = result.value
   if (!r) return false
   return (r.trend_pred === 'UP' && r.ret_pred < 0) || (r.trend_pred === 'DOWN' && r.ret_pred > 0)
-})
-
-const advice = computed(() => {
-  const r = result.value
-  if (!r) return { level: '', text: '', detail: '' }
-  if (inconsistent.value) {
-    return { level: 'hold', text: '信号不一致 · 建议观望', detail: '趋势判断与收益预估方向相反，模型把握不大' }
-  }
-  const conf = Math.max(r.prob_up, r.prob_flat, r.prob_down)
-  const prob = (v) => (v * 100).toFixed(1) + '%'
-  if (r.trend_pred === 'UP') {
-    return {
-      level: conf >= 0.5 ? 'strong-buy' : 'buy',
-      text: conf >= 0.5 ? '看涨 · 积极关注' : '看涨 · 适度关注',
-      detail: `上涨概率 ${prob(r.prob_up)}，预期收益 ${percent(r.ret_pred)}`,
-    }
-  }
-  if (r.trend_pred === 'DOWN') {
-    return {
-      level: conf >= 0.5 ? 'strong-sell' : 'sell',
-      text: conf >= 0.5 ? '看跌 · 风险警示' : '看跌 · 注意风险',
-      detail: `下跌概率 ${prob(r.prob_down)}，预期收益 ${percent(r.ret_pred)}`,
-    }
-  }
-  return { level: 'hold', text: '震荡 · 持有观望', detail: `方向不明确（概率 ${prob(r.prob_flat)}），建议观望` }
 })
 
 // ---- 对比判定 ----
@@ -380,7 +321,6 @@ const realRet = computed(() => {
   if (realData.dates.length < h) return null   // 只按完整的 h 日窗口判定，不用不足窗口的末端
   return Math.log(realData.closes[h - 1] / baseClose.value)
 })
-// 实际结果按 60 日波动率和预测期分成三类，与训练标签同口径
 const realized = computed(() => actualTrend(realRet.value, sigma60.value, result.value?.horizon))
 const direction = t => ({ UP:1, DOWN:-1, FLAT:0 })[t] ?? 0
 const predDir = computed(() => direction(result.value?.trend_pred))
@@ -391,13 +331,12 @@ const verdict = computed(() => {
   if (!realized.value) return { state:'unknown' }
   return { state:realized.value === result.value.trend_pred ? 'ok' : 'miss' }
 })
-const realText = computed(() => (realized.value ? trendText(realized.value) : '—'))
-const realNote = computed(() => (realRet.value == null ? '' : '对数收益 ' + percent(realRet.value)))
-const verifySummary = computed(() => {
-  const r = result.value
-  if (!r || !['ok', 'miss'].includes(verdict.value.state)) return ''
-  return `模型预测 ${trendText(r.trend_pred)}（${percent(r.ret_pred)}），${r.horizon} 个交易日走完后实际${realText.value}（${realNote.value}） → ${verdict.value.state === 'ok' ? '猜对了' : '猜错了'}`
-})
+const realText = computed(() => trendText(realized.value))
+const realNote = computed(() => '对数收益 ' + percent(realRet.value))
+const verifySummary = computed(() =>
+  '按过去 60 个有效交易日的波动率划分三类，实际' + realText.value + '，预测' +
+  (verdict.value.state === 'ok' ? '命中' : '未命中') + '。'
+)
 const retDiff = computed(() => {
   if (realRet.value == null || !result.value) return '—'
   const diff = (realRet.value - result.value.ret_pred) * 100
@@ -516,14 +455,6 @@ async function renderCharts() {
   await nextTick()
   renderHist()
   renderZoom()
-  // 更新反馈：放大图固定以基准日为右端，换日期时"预测起点"竖线的横向位置不变，
-  // 容易被误认为"图没更新"——每次重画都让两张图闪一下橙色描边
-  for (const el of [histEl.value, zoomEl.value]) {
-    if (!el) continue
-    el.classList.remove('just-updated')
-    void el.offsetWidth   // 强制重排，确保动画每次都重新播放
-    el.classList.add('just-updated')
-  }
 }
 
 // 一次性提交预测及其历史窗口，迟到的第二次请求也不能改写当前图。
@@ -570,7 +501,6 @@ async function doPredict() {
     if (!current()) return
     Object.assign(hist, window)
     result.value = data
-    hasResult.value = true
     if (as_of && data.as_of_date !== form.as_of) ElMessage.info('已按最近有效交易日 ' + data.as_of_date + ' 预测')
     if (!as_of) api.dashboard().then(r => { if (current()) store.overview = r.data }).catch(() => {})
   } catch {
@@ -653,64 +583,34 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.steps { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.step { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #57606f; background: var(--tint); padding: 6px 12px; border-radius: 16px; }
-.step-num { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
-.step-arrow { color: #bdc3c7; }
 .pred-fields { display:grid; grid-template-columns:minmax(185px,1fr) minmax(210px,1.15fr) auto auto; align-items:end; gap:14px }
 .pred-fields :deep(.el-form-item) { min-width:0; margin:0 0 16px }
 .pred-fields :deep(.el-form-item__label) { font-size:13px; color:var(--muted) }
 .pred-fields :deep(.el-form-item__content) { min-width:0 }
 .pred-fields :deep(.el-button) { height:32px }
-.mode-bar, .replay-row, .meta-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+.mode-bar, .replay-row, .meta-row, .prob-labels { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
 .mode-bar { border-top:1px solid var(--border); padding-top:12px }
 .mode-bar .el-button { margin-left:auto }
 .replay-row { margin-top:10px }
-.trend-banner { border-radius: 10px; padding: 20px; text-align: center; color: #fff; }
-.trend-banner.UP { background: linear-gradient(135deg, #c0392b, #e74c3c); box-shadow: 0 4px 14px rgba(192,57,43,0.35); }
-.trend-banner.DOWN { background: linear-gradient(135deg, #16a085, #1abc9c); box-shadow: 0 4px 14px rgba(22,160,133,0.35); }
-.trend-banner.FLAT { background: linear-gradient(135deg, #7f8c8d, #95a5a6); box-shadow: 0 4px 14px rgba(127,140,141,0.35); }
-.banner-main { font-size: 30px; font-weight: 700; margin-top: 4px; }
-.conclusion { margin: 12px 4px; font-size: 15px; color: var(--ink); font-weight: 600; line-height: 1.6; }
-.prob-bar { display: flex; height: 34px; border-radius: 8px; overflow: hidden; margin: 8px 4px 10px; font-size: 12px; color: #fff; font-weight: 700; }
-.prob-seg { display: flex; align-items: center; justify-content: center; transition: width .5s; min-width: 0; color: #fff; }
-.prob-seg.up { background: linear-gradient(90deg, #c0392b, #e74c3c); }
-.prob-seg.flat { background: #95a5a6; }
-.prob-seg.down { background: linear-gradient(90deg, #16a085, #1abc9c); }
-.meta-row { margin-top:10px; font-size:13px; color:var(--muted); justify-content:space-between }
-.advice { border-radius: 8px; padding: 14px 16px; }
-.advice-main { font-size: 19px; font-weight: 700; }
-.advice-sub { font-size: 12px; margin-top: 4px; color: #606266; }
-.advice.strong-buy { background: rgba(231,76,60,0.12); border-left: 4px solid #c0392b; }
-.advice.strong-buy .advice-main { color: #c0392b; }
-.advice.buy { background: rgba(231,76,60,0.06); border-left: 4px solid #e74c3c; }
-.advice.buy .advice-main { color: #e74c3c; }
-.advice.strong-sell { background: rgba(22,160,133,0.12); border-left: 4px solid #149174; }
-.advice.strong-sell .advice-main { color: #16a085; }
-.advice.sell { background: rgba(22,160,133,0.06); border-left: 4px solid #1abc9c; }
-.advice.sell .advice-main { color: #1abc9c; }
-.advice.hold { background: rgba(149,165,166,0.12); border-left: 4px solid #7f8c8d; }
-.advice.hold .advice-main { color: #57606f; }
-.advice-note { margin-top: 10px; padding: 8px 12px; border-radius: 6px; font-size: 13px; line-height: 1.6; color: #8a5a00; background: rgba(243,156,18,0.12); border-left: 3px solid #f39c12; }
-.advice-risk { margin-top: 10px; font-size: 12px; color: #b88230; }
+.trend-banner { display:flex; align-items:center; justify-content:space-between; font-size:15px; font-weight:600; gap:12px; flex-wrap:wrap }
+.trend-banner strong { font-size:27px }
+.prob-bar { display:flex; height:12px; gap:2px; border-radius:4px; overflow:hidden; margin:18px 0 10px }
+.prob-labels { justify-content:space-between; font-size:13px }
+.prob-labels i { display:inline-block; height:8px; width:8px; border-radius:50%; margin-right:4px }
+.meta-row { margin-top:22px; font-size:13px; color:var(--muted); justify-content:space-between }
 .range { font-size:13px; padding:6px 0 10px }
 @media(max-width:1140px){ .pred-fields { grid-template-columns:repeat(2,minmax(0,1fr)) } }
 @media(max-width:700px){ .pred-fields { grid-template-columns:100%; gap:0 } .verify-cta-row { flex-wrap:wrap; gap:10px } }
 .metrics-row { display: flex; gap: 18px; font-size: 13px; color: #606266; }
-.metrics-row b { color: var(--ink); }
+.metrics-row b { color: #2c3e50; }
 
 .verify-cta :deep(.el-card__body) { padding-top: 14px; }
 .verify-cta-row { display: flex; align-items: center; justify-content: space-between; }
-.verify-summary { font-size: 14px; color: var(--ink); margin: 10px 0 2px; font-weight: 600; }
+.verify-summary { font-size: 14px; color: #2c3e50; margin: 10px 0 2px; font-weight: 600; }
 .verify-kpi { padding: 6px 12px; }
 .verify-sub { font-size: 12px; color: #8a94a6; line-height: 1.5; }
 .chart-cap { margin: 2px 0 4px; }
 .cap-date { color: #e67e22; font-size: 14px; }
-.just-updated { animation: chartFlash .7s ease-out; }
-@keyframes chartFlash {
-  0% { box-shadow: inset 0 0 0 3px rgba(230,126,34,0.6); border-radius: 6px; }
-  100% { box-shadow: inset 0 0 0 3px rgba(230,126,34,0); border-radius: 6px; }
-}
 .replay-warn { margin-top: 6px; padding: 6px 12px; border-radius: 6px; font-size: 13px; color: #8a5a00; background: rgba(243,156,18,0.12); border-left: 3px solid #f39c12; }
 .kpi-value.ok { color: #16a085; }
 .kpi-value.miss { color: #c0392b; }

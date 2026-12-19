@@ -5,9 +5,9 @@
 - POST /internal/predict        {stock_code, model_id, horizon} → 趋势三分类 + 收益区间
 - POST /internal/predict/batch  [{...}, ...] → 列表
 - POST /internal/reload         异步语义：即时返回 accepted，注册中心状态为准，
-                                后台线程重载；失败不回滚状态变更（规约十二-3）
+                                后台线程重载。内部更新任务可通过 wait=true 等待模型切换。
 
-推理链路：registry(ARTIVE) → load_artifact（与训练共用 build_model/load）→
+推理链路：registry(ACTIVE) → load_artifact（与训练共用 build_model/load）→
 features.infer.infer_sample（与训练共用特征路径）→ 标准化 → predict。
 """
 
@@ -18,7 +18,6 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from pipeline.db import get_conn
 from pipeline.features.infer import infer_sample
 from pipeline.models.common import load_artifact, predict
 
@@ -28,11 +27,14 @@ logger = logging.getLogger("model-service")
 app = FastAPI(title="stock-trend model-service", version="0.1.0")
 
 _LOCK = threading.RLock()
+_RELOAD_LOCK = threading.Lock()
 _MODELS: dict[str, dict] = {}   # model_id -> {model, cfg, mean, std, seq_mean, seq_std, horizon}
 _RELOADING = {"state": "idle"}
 
 
 def _active_registry() -> list[dict]:
+    from pipeline.db import get_conn
+
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             "SELECT model_id, artifact_path, horizons FROM model_registry "
@@ -60,15 +62,19 @@ def _load_all() -> None:
         _MODELS.update(loaded)
 
 
-def _reload_background() -> None:
-    _RELOADING["state"] = "running"
-    try:
-        _load_all()
-        _RELOADING["state"] = "ok"
-        logger.info("reload 完成：ACTIVE 模型 %d 个", len(_MODELS))
-    except Exception as exc:  # noqa: BLE001
-        _RELOADING["state"] = f"failed: {exc}"
-        logger.exception("reload 失败: %s", exc)
+def _reload_background() -> bool:
+    # 只有重载互斥。读取工件期间，推理仍可使用上一版模型。
+    with _RELOAD_LOCK:
+        _RELOADING["state"] = "running"
+        try:
+            _load_all()
+            _RELOADING["state"] = "ok"
+            logger.info("reload 完成：ACTIVE 模型 %d 个", len(_MODELS))
+            return True
+        except Exception as exc:
+            _RELOADING["state"] = f"failed: {exc}"
+            logger.exception("reload 失败")
+            return False
 
 
 @app.on_event("startup")
@@ -91,7 +97,9 @@ def _predict_one(req: PredictRequest) -> dict:
     if req.horizon != entry["horizon"]:
         raise HTTPException(400, f"模型 {req.model_id} 训练 horizon={entry['horizon']}，请求 h={req.horizon}")
 
-    sample = infer_sample(req.stock_code, as_of=req.as_of)
+    cfg = entry["cfg"]
+    sample = infer_sample(req.stock_code, as_of=req.as_of,
+                          stock_codes=cfg.stock_codes, num_stocks=cfg.num_stocks)
     X_seq = sample["X_seq"].astype(np.float32)
     X_sca = sample["X_scalar"].astype(np.float32)
     # 标准化（与训练一致的统计量）
@@ -144,8 +152,12 @@ def predict_batch(reqs: list[PredictRequest]):
 
 
 @app.post("/internal/reload")
-def reload_models():
-    """异步语义：即时返回，后台重载（nginx 反代 2s 超时打不断——规约十二-3）。"""
+def reload_models(wait: bool = False):
+    """默认立即响应。需要切换缓存版本的后台调用可等待本次重载。"""
+    if wait:
+        if not _reload_background():
+            raise HTTPException(503, "模型重载失败")
+        return {"code": 0, "message": "已完成模型重载", "data": {"state": "ok"}}
     if _RELOADING["state"] == "running":
         return {"code": 0, "message": "reload 进行中", "data": {"state": _RELOADING["state"]}}
     threading.Thread(target=_reload_background, daemon=True).start()

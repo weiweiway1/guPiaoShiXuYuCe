@@ -1,4 +1,4 @@
-"""质量校验（方案 5.2 三层，自 cny-yield 治理设计迁移）。
+"""质量校验。
 
 点级（拉取批次内）：
 - OHLC 域：价格 ≤0、low>high、open/close 越出 [low,high] → ERROR（该行剔除）

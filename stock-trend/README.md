@@ -1,44 +1,26 @@
-# stock-trend —— 基于深度学习的股票时序预测系统
+# 股票时序趋势预测系统
 
-> 课题：未来 h 个交易日**趋势三分类**（上涨/下跌/震荡，h∈{1,5,10}，主任务 h=5）
-> + 辅助任务：未来 h 日累计收益分位回归（点估计 + 90% 区间）。
->
-> 开发方案：见上级目录《股票时序趋势预测系统-开发方案.md》（唯一需求与设计输入）。
+## 与论文、演示一致的版本
 
-## 仓库结构（monorepo，D8 与 cny-yield 完全隔离）
+见 [portable 使用与复现说明](portable/README.md)。Windows 用户请从离线包根目录启动。数据、模型和浏览器端图表均已随包提供。
 
-```
-stock-trend/
-├── deploy/            # docker-compose（唯一编排入口）+ 各 Dockerfile + nginx
-│   └── mysql/init/    # 库表初始化 SQL + 32 股名单种子
-├── pipeline/          # 采集/校验/趋势分析/特征/训练/评估（Python）
-├── model-service/     # FastAPI + PyTorch 推理微服务（与 pipeline 同镜像不同入口）
-├── app-server/        # Spring Boot 3 / Java 17 业务主服务（JWT 鉴权/调度/聚合）
-├── frontend/          # Vue3 + ECharts SPA（六页）
-└── docs/              # 数据字典等工程文档
-```
+## 分层开发工程
 
-## 快速开始
+原有 Vue 3、Spring Boot、FastAPI 和 Python 管道保留供课程开发、扩展和对照。趋势分析按交易日对齐个股相关性，历史预测会检查窗口与目标日期。旧工程在 [原始数据字典](docs/data-dictionary.md) 中记录 32 只股票，交付模型经过筛选，支持 31 只股票。原分层工程的早期实验和权重格式与 portable 独立。论文数字来自 portable 内的评估记录。
 
-```bash
-cd deploy
-docker compose up -d                          # 基础设施（mysql + redis）
-docker compose --profile pipeline up -d       # + 数据管道
-docker compose --profile app up -d            # 全栈
-```
+| 子目录 | 用途 |
+| --- | --- |
+| frontend | Vue 页面及图表，包含前端测试 |
+| app-server | Java 17 业务接口、鉴权与查询 |
+| model-service | 原分层工程的推理接口 |
+| pipeline | 采集、处理、分段和特征实验 |
+| deploy | 容器编排与 MySQL 初始化 |
+| tests | 时间窗口及特征检查 |
 
-- 开发期宿主端口（与 cny-yield 错峰）：MySQL `127.0.0.1:3307`、Redis `127.0.0.1:6380`、
-  前端 `8090`、app-server `8091`；容器网络内仍是默认端口互访；
-- 最终部署单独机器时改回 8080/8081（方案端口规约）。
+### 开发环境
 
-## 里程碑
+安装依赖需要网络。可在 frontend 下执行 `npm ci`、`npm test` 和 `npm run build`，在 app-server 下用 JDK 17 执行 `mvn test`。Java 已通过编译，Maven 不自动执行独立的 main 方法测试。
 
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| W1 | 环境 + 架构骨架 + 库表 + 32 股名单定档 | ✅ 2026-11-22 |
-| W2-3 | M1 数据管道（akshare 采集/涨跌停停牌标注/质量校验/双写/回补） | |
-| W4 | M2 趋势分析预计算 + 典型化事实校验 | |
-| W5-6 | M3 特征 v1 + 4 基线 + walk-forward 评估协议 | |
-| W7-10 | M4 深度模型（LSTM/CNN-LSTM/LSTM-Attention/Transformer 多任务头） | |
-| W11-12 | M5/M6 服务与前端（鉴权/缓存/降级/调度 + Vue 六页） | |
-| W13 | 论文图表生产线 / 迁移包 / 交接文档 | |
+容器开发在 deploy 下进行。新环境可用 `python init_env.py` 一次性生成本机的数据库口令和 JWT 密钥。已有 MySQL 卷请沿用原有口令。配置文件只保留在本机，勿提交或发送。可在此目录执行 `docker compose --profile pipeline --profile app up -d --build`。开发版还要单独导入行情、初始化用户、训练和注册它的模型。网络端口只绑定到本机。未把这一套容器作为移动答辩部署方案。
+
+本机前端开发端口为 8090，业务端口为 8091，MySQL 与 Redis 使用 3307 和 6380。这些端口只适用于这里的容器工程，离线包每次显示自己的访问地址。

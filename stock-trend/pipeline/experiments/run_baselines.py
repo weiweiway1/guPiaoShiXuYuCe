@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..evaluation.walkforward import training_masks
 from .. import config
 from ..db import get_conn
 from ..evaluation import generate_folds, FoldScaler, summarize_predictions
@@ -68,7 +69,7 @@ def _market_state_map() -> pd.DataFrame:
 
 def _insert_experiment(model_id: str, model_type: str, metrics: dict,
                        dm_path: str | None, extra_cfg: dict) -> int:
-    """逐模型即时落库并 commit（cny-yield 事故教训：漏 commit 丢全部实验记录）。"""
+    """每个模型完成后单独提交，保留已完成的实验。"""
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
@@ -137,10 +138,9 @@ def run(models: list[str], horizons: list[int]) -> dict:
         model_type = model_id.upper()
         pred_rows: list[dict] = []
         for fold in folds:
-            tr_mask = (ds["_d"] >= fold.train_start) & (ds["_d"] <= fold.train_end)
             te_mask = (ds["_d"] >= fold.test_start) & (ds["_d"] <= fold.test_end)
-            va_mask = (ds["_d"] >= fold.val_start) & (ds["_d"] <= fold.val_end)
             for h in horizons:
+                tr_mask, va_mask = training_masks(ds, h, fold)
                 label_col = f"y_label_h{h}"
                 tr = ds[tr_mask & ds[label_col].notna()].copy()
                 te = ds[te_mask & ds[label_col].notna()].copy()
@@ -151,12 +151,13 @@ def run(models: list[str], horizons: list[int]) -> dict:
                 te["y_label"] = te[label_col]
                 va["y_label"] = va[label_col]
 
-                # 折内标准化：统计量仅取训练段
-                scaler = FoldScaler()
-                tr[feat_cols] = scaler.fit_transform(tr[feat_cols].to_numpy(dtype=float))
-                te[feat_cols] = scaler.transform(te[feat_cols].to_numpy(dtype=float))
-                if len(va):
-                    va[feat_cols] = scaler.transform(va[feat_cols].to_numpy(dtype=float))
+                # 零阈值交易规则读取原始动量和均线差，中心化会改变其符号。
+                if model_id not in {"ma_rule", "mom_rule"}:
+                    scaler = FoldScaler()
+                    tr[feat_cols] = scaler.fit_transform(tr[feat_cols].to_numpy(dtype=float))
+                    te[feat_cols] = scaler.transform(te[feat_cols].to_numpy(dtype=float))
+                    if len(va):
+                        va[feat_cols] = scaler.transform(va[feat_cols].to_numpy(dtype=float))
 
                 model = cls()
                 if model_id == "xgb":

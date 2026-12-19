@@ -20,7 +20,11 @@ public class JwtUtil {
     @Value("${app.jwt.expire-hours:2}")
     private long expireHours;
 
+    // A local deployment may omit a signing secret. Such tokens expire on restart.
+    private final SecretKey instanceSecret = Jwts.SIG.HS256.key().build();
+
     private SecretKey key() {
+        if (secret == null || secret.isBlank()) return instanceSecret;
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 

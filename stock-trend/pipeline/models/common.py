@@ -1,4 +1,4 @@
-"""深度模型训练协议（方案 6.2，自 cny-yield models/common.py 迁移改造）。
+"""深度模型训练协议。
 
 多任务头共享编码器：
     分类头：该 horizon 的 3 类趋势 softmax（主任务）
@@ -52,6 +52,7 @@ class DLConfig:
     feature_version: str = "v1"
     train_window: str = ""
     as_of: str = ""
+    stock_codes: list[str] = field(default_factory=list)
 
 
 def build_model(cfg: DLConfig):

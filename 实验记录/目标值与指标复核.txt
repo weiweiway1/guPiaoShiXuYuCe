@@ -1,0 +1,4 @@
+1d   balanced F1 0.3824   range MAE 0.7985 pp   reduction 9.40%
+5d   balanced F1 0.3713   range MAE 0.5429 pp   reduction 10.70%
+10d   balanced F1 0.3643   range MAE 0.5033 pp   reduction 10.58%
+PASS   28806 origins, 86418 targets

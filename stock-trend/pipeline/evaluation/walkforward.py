@@ -88,3 +88,16 @@ def assign_fold(ds: pd.DataFrame, folds: list[Fold]) -> pd.Series:
         mask = (dates >= f.test_start) & (dates <= f.test_end)
         fold_of[mask] = f.fold_id
     return fold_of
+
+
+def observed_by(ds: pd.DataFrame, horizon: int, end) -> pd.Series:
+    """仅使用在 end（含）之前已经观测到终点的监督样本，NaT 自动排除。"""
+    return ds[f"y_date_h{horizon}"].le(pd.Timestamp(end))
+
+
+def training_masks(ds: pd.DataFrame, horizon: int, fold: Fold):
+    """起点与目标同时落在训练段或验证段，测试段只按预测起点划分。"""
+    dates = ds["_d"]
+    train = (dates >= fold.train_start) & observed_by(ds, horizon, fold.train_end)
+    valid = (dates >= fold.val_start) & observed_by(ds, horizon, fold.val_end)
+    return train, valid

@@ -12,6 +12,10 @@ import java.util.Map;
 @Mapper
 public interface RegistryMapper {
 
+    @Select("SELECT COUNT(*) FROM model_registry WHERE model_id = #{model} AND status = 'ACTIVE'")
+    int activeCount(@Param("model") String model);
+
+
     @Update("UPDATE model_registry SET status = #{status} WHERE model_id = #{modelId}")
     int updateModelStatus(@Param("modelId") String modelId, @Param("status") String status);
 

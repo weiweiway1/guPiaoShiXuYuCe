@@ -1,8 +1,8 @@
 """pipeline 任务管理端点（方案八：app-server / 调度器调用）。
 
 - POST /jobs/update          增量更新链（工作日 17:00 调度）：
-    回补(校验+落库+快照) → [W4 接入: trend_analysis_daily 重算]
-    → [M5 接入: model-service reload] → [M5 接入: Redis pred:* 缓存清理]
+    回补(校验+落库+快照) → 趋势分析重算
+    → 模型重载 → 切换缓存版本
 - POST /jobs/backfill        手动全量回补（方案 5.3）
 - GET  /jobs/status/{id}     任务状态查询
 - GET  /jobs                 任务列表
@@ -27,7 +27,7 @@ app = FastAPI(title="stock-trend pipeline jobs", version="0.1.0")
 
 
 def _daily_update_chain() -> None:
-    """每日更新链（方案八）。单点失败不扩散；后续里程碑逐段接入。"""
+    """每日更新链（方案八）。单点失败不扩散。"""
     summary = run_backfill(trigger_by="api:/jobs/update")
     if summary.get("status") not in ("SUCCESS", "PARTIAL"):
         logger.error("回补失败，跳过后续链路: %s", summary.get("error"))
@@ -37,7 +37,22 @@ def _daily_update_chain() -> None:
         logger.info("趋势分析表重算: %s", ana)
     except Exception as exc:  # noqa: BLE001
         logger.error("趋势分析表重算失败: %s", exc)
-    # TODO M5（服务化）：model-service /internal/reload + Redis pred:* 清理
+    try:
+        response = requests.post("http://model-service:8000/internal/reload?wait=true", timeout=180)
+        response.raise_for_status()
+        logger.info("已完成模型重载")
+    except requests.RequestException:
+        # 输入数据已更新，仍需淘汰旧行情的预测。
+        logger.exception("模型重载失败，继续清理行情缓存")
+    try:
+        import redis
+
+        with redis.Redis(host=config.REDIS_HOST, port=config.REDIS_PORT,
+                         socket_connect_timeout=2, socket_timeout=3) as cache:
+            epoch = cache.incr("pred:stocktrend:v2:epoch")
+            logger.info("预测缓存版本已切换至 %s", epoch)
+    except Exception:
+        logger.exception("预测缓存版本切换失败")
 
 
 class UpdateRequest(BaseModel):
@@ -55,7 +70,7 @@ class BackfillRequest(BaseModel):
 @app.post("/jobs/update")
 def trigger_update(req: UpdateRequest, background: BackgroundTasks):
     background.add_task(_daily_update_chain)
-    return {"code": 0, "message": "增量更新链已提交后台执行（回补→[分析→reload→缓存清理，后续接入]）", "data": None}
+    return {"code": 0, "message": "增量更新链已提交后台执行（回补→分析→重载→切换缓存版本）", "data": None}
 
 
 @app.post("/jobs/backfill")

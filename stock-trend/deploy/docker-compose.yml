@@ -10,8 +10,6 @@
 #   docker compose --profile app up -d          # 全栈
 #   docker compose ps                           # 查看全部容器
 #
-# 隔离规约（D8）：compose 项目名/容器名/卷名/镜像名全部 stock-trend 前缀，
-# 与 cny-yield、astock-vol 不共享任何运行时资源。
 
 name: stock-trend
 
@@ -35,7 +33,7 @@ services:
       - ./mysql/init:/docker-entrypoint-initdb.d:ro
     # 仅供 WSL 宿主机开发调试用（环回地址，不对外网暴露）；最终部署可删除
     ports:
-      - "127.0.0.1:3307:3306"                 # 3306 已被 cny-mysql 开发期占用，错峰
+      - "127.0.0.1:3307:3306"
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-stock_root}"]
       interval: 5s
@@ -50,7 +48,7 @@ services:
       TZ: Asia/Shanghai
     # 仅供 WSL 宿主机开发调试用（环回地址，不对外网暴露）；最终部署可删除
     ports:
-      - "127.0.0.1:6380:6379"                 # 6379 已被 cny-redis 开发期占用，错峰
+      - "127.0.0.1:6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -118,8 +116,11 @@ services:
     environment:
       TZ: Asia/Shanghai
       SPRING_PROFILES_ACTIVE: docker
+      MYSQL_USER: ${MYSQL_USER:-stock}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-stock_pass}
+      JWT_SECRET: ${JWT_SECRET:-}
     ports:
-      - "8091:8080"                                   # 对外；8081 为 cny-yield 占用，开发期错峰
+      - "127.0.0.1:8091:8080"
     volumes:
       - artifact:/artifact:ro                         # 只读：实验 DM 矩阵/图表文件
     depends_on:
@@ -140,7 +141,7 @@ services:
     environment:
       TZ: Asia/Shanghai
     ports:
-      - "8090:80"                                     # 对外；8080 为 cny-yield 占用，开发期错峰
+      - "127.0.0.1:8090:80"
     depends_on:
       - app-server
 

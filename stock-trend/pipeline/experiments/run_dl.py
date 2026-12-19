@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..evaluation.walkforward import observed_by, training_masks
 from .. import config
 from ..db import get_conn
 from ..evaluation import generate_folds, FoldScaler, summarize_predictions
@@ -196,10 +197,9 @@ def run(archs: list[str], horizons: list[int], fold_limit: int | None = None,
             fold_history: dict[str, dict] = {}   # 训练留痕：逐折曲线即时落盘
             history_path = Path(config.ARTIFACT_DIR) / "experiments" / f"{model_id}_train_history.json"
             for fold in folds:
-                tr_mask = (ds["_d"] >= fold.train_start) & (ds["_d"] <= fold.train_end) \
-                    & ds[label_col(h)].notna() & ok_seq
-                va_mask = (ds["_d"] >= fold.val_start) & (ds["_d"] <= fold.val_end) \
-                    & ds[label_col(h)].notna() & ok_seq
+                train, valid = training_masks(ds, h, fold)
+                tr_mask = train & ds[label_col(h)].notna() & ok_seq
+                va_mask = valid & ds[label_col(h)].notna() & ok_seq
                 te_mask = (ds["_d"] >= fold.test_start) & (ds["_d"] <= fold.test_end) \
                     & ds[label_col(h)].notna() & ok_seq
                 tr_i = np.where(tr_mask)[0]
@@ -321,7 +321,9 @@ def _train_final(arch, model_type, h, ds, X_seq, X_sca, s_idx, ok_seq,
     else:
         cut = d_end - pd.Timedelta(days=365)
     va_mask = tr_mask & (ds["_d"] > cut)
-    trm = tr_mask & ~va_mask if va_mask.sum() > 2000 else tr_mask
+    trm = tr_mask & observed_by(ds, h, cut) if va_mask.sum() > 2000 else tr_mask
+    if not trm.any():
+        raise ValueError("剔除跨段标签后无可用训练样本")
     tr_i, va_i = np.where(trm)[0], np.where(va_mask)[0] if va_mask.sum() > 2000 else np.array([], dtype=int)
 
     sm, ss = _scale_seq(X_seq[tr_i])
@@ -339,10 +341,14 @@ def _train_final(arch, model_type, h, ds, X_seq, X_sca, s_idx, ok_seq,
     ytr_ret = np.nan_to_num(y_path[tr_i])
     yva_ret = np.nan_to_num(y_path[va_i]) if len(va_i) else np.zeros((0, h), dtype=np.float32)
 
+    mapping = ds[["stock_id", "asset_code"]].drop_duplicates().sort_values("stock_id")
+    if mapping["stock_id"].tolist() != list(range(len(mapping))):
+        raise ValueError("训练样本未覆盖完整的股票编号表")
     cfg = DLConfig(
         model_id=model_id, model_type=model_type, horizon=h,
+        num_stocks=len(mapping), stock_codes=mapping["asset_code"].tolist(),
         input_dim=X_seq.shape[-1], scalar_dim=X_sca.shape[1],
-        train_window=window_desc, as_of=str(date.today()),
+        train_window=window_desc, as_of=str(d_end.date()),
     )
     import torch
     torch.manual_seed(SEED)   # 终模型初始化可复现

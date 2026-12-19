@@ -1,0 +1,21 @@
+﻿股票时序趋势预测系统　可选数据库核对
+
+运行系统不需要执行这些步骤。完整 ZIP 的 mysql 目录含可读 SQL。
+如有课程数据库展示需求，可使用独立空白 MySQL 8 环境，按文件名顺序执行一次。
+脚本使用 stock_trend 库。不要在已有业务库执行。
+
+01-schema.sql　创建原分层系统的表。
+02-seed-stock_dict.sql　写入原始 32 只股票的字典。
+03-market.sql　写入132,634 条股票与指数记录。
+04-evaluation.sql　写入本机版对应的已筛选观测、配置、模型登记和实验结果。
+
+USE stock_trend;
+SELECT COUNT(*) FROM index_daily;
+SELECT COUNT(*) FROM portable_observations;
+SELECT * FROM portable_model_registry;
+SELECT horizon, metrics_json FROM portable_experiment_record ORDER BY horizon;
+SELECT COUNT(*) FROM portable_test_predictions;
+
+应得到 125,109 条有效观测、1 条模型登记、3 个步长和 28,806 条测试记录。
+每条测试记录都包含 1、5、10 日输出。原分层工程预留的表不会填入与其协议不同的预测。
+模型权重为 service/model.json，写入本机的新操作和补录保存在 service/local.sqlite。

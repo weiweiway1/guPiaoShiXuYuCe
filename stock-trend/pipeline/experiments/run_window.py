@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..evaluation.walkforward import observed_by
 from .. import config
 from ..db import get_conn
 from ..evaluation import FoldScaler, summarize_predictions
@@ -58,11 +59,10 @@ def _folds(test_start: pd.Timestamp, data_end: pd.Timestamp) -> list[dict]:
 
 def _split(ts: pd.Timestamp, w, h: int):
     """返回 (train_start, train_end, val_start)。"""
-    train_start = DATA_START if w is None else ts - pd.DateOffset(years=w)
+    train_start = DATA_START if w is None else ts - pd.DateOffset(months=round(w * 12))
     val_len = min(pd.Timedelta(days=365), (ts - train_start) * 0.2)
     val_start = (ts - val_len).normalize()
-    purge = pd.Timedelta(days=int(h * 1.5) + 1)   # 训练样本标签不得伸入 val 段
-    return train_start, val_start - purge, val_start
+    return train_start, val_start - pd.Timedelta(days=1), val_start
 
 
 def _one_fold(ds, X_seq, X_sca, s_idx, ok_seq, y_path, arch, h, w, f, seed, device, epoch_limit):
@@ -71,8 +71,8 @@ def _one_fold(ds, X_seq, X_sca, s_idx, ok_seq, y_path, arch, h, w, f, seed, devi
     train_start, train_end, val_start = _split(ts, w, h)
     base = ds[label_col].notna() & ok_seq
     d = ds["_d"]
-    tr_i = np.where(base & (d >= train_start) & (d <= train_end))[0]
-    va_i = np.where(base & (d >= val_start) & (d < ts))[0]
+    tr_i = np.where(base & (d >= train_start) & observed_by(ds, h, train_end))[0]
+    va_i = np.where(base & (d >= val_start) & observed_by(ds, h, ts - pd.Timedelta(days=1)))[0]
     te_i = np.where(base & (d >= ts) & (d <= f["test_end"]))[0]
     if not len(tr_i) or not len(va_i) or not len(te_i):
         return None, None
@@ -201,7 +201,7 @@ def train_final(arch: str, h: int, w, device: str) -> str:
     if w is None:
         train_start, model_id = None, f"{arch}_h{h}"
     else:
-        train_start = str((data_end - pd.DateOffset(years=w)).date())
+        train_start = str((data_end - pd.DateOffset(months=round(w * 12))).date())
         model_id = f"{arch}_h{h}_w{w:g}y"
     extra = {}
     cmp_path = OUT_DIR / "window_compare.json"

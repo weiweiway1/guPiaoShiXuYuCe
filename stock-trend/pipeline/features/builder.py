@@ -24,7 +24,6 @@ import numpy as np
 import pandas as pd
 
 from .. import config
-from ..db import get_conn
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +34,8 @@ _MOM_KS = (5, 20, 60)
 
 
 def _load_quotes() -> pd.DataFrame:
+    from ..db import get_conn
+
     with get_conn() as conn:
         df = pd.read_sql(
             """
@@ -66,7 +67,8 @@ def _market_features(idx: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def build_dataset(quotes: pd.DataFrame, industries: pd.DataFrame) -> pd.DataFrame:
+def build_dataset(quotes: pd.DataFrame, industries: pd.DataFrame,
+                  stock_codes: list[str] | None = None) -> pd.DataFrame:
     """构造全样本数据集（含标签与特征 v1）。"""
     idx = quotes[quotes["asset_code"] == config.INDEX_CODE]
     stocks = quotes[quotes["asset_code"] != config.INDEX_CODE].copy()
@@ -145,6 +147,8 @@ def build_dataset(quotes: pd.DataFrame, industries: pd.DataFrame) -> pd.DataFram
         for h in config.HORIZONS:
             fwd = log_close.shift(-h) - log_close
             theta = config.THRESHOLD_MULT * sigma_60 * np.sqrt(h)
+            # 保留标签实际落点。停牌、休市和后续 dropna 都会使行偏移失真。
+            f[f"y_date_h{h}"] = pd.to_datetime(g["trade_date"].shift(-h))
             f[f"y_ret_h{h}"] = fwd
             label = pd.Series(pd.NA, index=f.index, dtype="object")
             label[fwd > theta] = "UP"
@@ -165,7 +169,13 @@ def build_dataset(quotes: pd.DataFrame, industries: pd.DataFrame) -> pd.DataFram
 
     # 行业与 stock_id
     ds = ds.merge(industries.rename(columns={"stock_code": "asset_code"}), on="asset_code", how="left")
-    ds["stock_id"] = ds["asset_code"].astype("category").cat.codes.astype("int32")
+    # 单股推理时 ds 只含一个代码，不能基于这个子集重新编码。
+    # 旧工件未附股票表，沿用训练时全量代码的字典序。
+    codes = stock_codes or sorted(industries["stock_code"].unique())
+    ids = pd.Categorical(ds["asset_code"], categories=codes).codes
+    if (ids < 0).any():
+        raise ValueError("行情包含模型股票表以外的代码")
+    ds["stock_id"] = ids.astype("int32")
 
     # 样本有效性：核心特征（σ60/MA60）就绪的行
     ds = ds.dropna(subset=["vol_60", "pos_ma_60", "beta_60"]).reset_index(drop=True)
@@ -179,7 +189,7 @@ def build_dataset(quotes: pd.DataFrame, industries: pd.DataFrame) -> pd.DataFram
 
 def feature_columns(ds: pd.DataFrame) -> list[str]:
     """特征 v1 标量特征列（不含标签/标识/日期/行业）。"""
-    exclude = {"asset_code", "trade_date", "stock_id", "industry",
+    exclude = {"_d", "asset_code", "trade_date", "stock_id", "industry",
                "limit_cnt_5", "susp_cnt_20"}
     cols = [c for c in ds.columns if not c.startswith("y_") and c not in exclude]
     # 制度特征归入特征集

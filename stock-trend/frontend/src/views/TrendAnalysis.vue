@@ -1,12 +1,12 @@
 <template>
   <div>
-    <!-- 个股 K 线主图（开源股票看板标配：蜡烛 + MA + 成交量 + dataZoom） -->
+
     <el-card class="page-card" shadow="hover">
       <template #header>
         <div class="kline-header">
           <div>
             <span class="card-title">{{ currentName }} K 线走势</span>
-            <span class="text-muted" style="margin-left: 8px">蜡烛图 + MA5/20/60 + 成交量 ｜ 底色 = 市场状态 ｜ 标记 = 涨跌停日</span>
+            <span class="text-muted" style="margin-left: 8px">均线 5 / 20 / 60 日 · 底色表示市场状态，标记表示涨跌停</span>
           </div>
           <div class="kline-select">
             <el-select v-model="selected" filterable placeholder="选择股票" style="width: min(100%,300px)" @change="loadMain">
@@ -19,6 +19,7 @@
               <el-radio-button value="12">1 年</el-radio-button>
               <el-radio-button value="36">3 年</el-radio-button>
             </el-radio-group>
+            <el-button :disabled="busy || !state.k.dates.length" @click="exportBars">导出日线</el-button>
           </div>
         </div>
       </template>
@@ -84,6 +85,13 @@
 </template>
 
 <script setup>
+import { downloadCsv } from '../lib/csv'
+function exportBars() {
+  const { dates, ohlc, v } = state.k
+  const rows = dates.map((day, i) => [day, ...ohlc[i], v[i]])
+  downloadCsv(selected.value + '-' + dates.at(-1), [['交易日', '开盘', '收盘', '最低', '最高', '成交量'], ...rows])
+}
+
 import { useRoute } from 'vue-router'
 import { dateBefore, latestRequest } from '../lib/market'
 import { stateBands } from '../lib/stocks'

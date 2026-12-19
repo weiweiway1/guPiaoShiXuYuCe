@@ -1,7 +1,7 @@
 * { box-sizing: border-box }
 :root {
   --ink:#16263f; --muted:#64748b; --border:#dee5ef;
-  --accent:#3159cf; --deep:#183c96; --line:#a1c4ff; --tint:#edf2ff;
+  --accent:#244f8b; --deep:#183c96; --line:#a1c4ff; --tint:#edf2ff;
   --primary:var(--ink); --up:#cc384c; --down:#008464;
   --el-color-primary:var(--accent); --el-color-primary-dark-2:var(--deep);
   --el-color-primary-light-3:color-mix(in srgb, var(--accent) 78%, white);
@@ -149,3 +149,23 @@ h1 { font-size:27px; letter-spacing:.015em; line-height:1.3; margin:5px 0 0 }
   .el-select,.el-date-editor { max-width:100% }
 }
 @media(prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important } }
+
+.skip-content { position:fixed; left:16px; top:-80px; padding:8px; z-index:10000; background:white }
+.skip-content:focus { top:8px }
+#main-content:focus { outline:0 }
+.market-table tbody tr:focus-within { background:var(--tint) }
+.page-heading h1 { font-size:25px; font-weight:650 }
+.el-card.page-card { box-shadow:none; border-radius:8px }
+.el-card.page-card .el-card__header { font-weight:600 }
+
+@media (min-width:1280px) {
+ .workspace { padding-left:182px }
+ .topbar { position:fixed; inset:0 auto 0 0; width:182px; background:#172c49; color:#fff }
+ .topbar-inner { width:100%; flex-direction:column; align-items:stretch; padding:28px 15px; gap:32px; height:100% }
+ .topbar nav { flex-direction:column; gap:7px }
+ .topbar nav a { color:#d1dfef; display:block; padding:12px 20px; border-radius:5px }
+ .topbar nav a:hover,.topbar nav a.router-link-exact-active { color:white; background:#304b70 }
+ .topbar nav a.router-link-exact-active:after { display:none }
+ .topbar .account,.topbar .login-link { margin:auto 0 0; flex-wrap:wrap; text-align:center }
+ .topbar .link-button { color:white }
+}

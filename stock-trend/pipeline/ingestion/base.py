@@ -1,6 +1,6 @@
 """DataSource 抽象接口（开发方案 5.3：适配层封装，接口变动只改适配层）。
 
-与 cny-yield 不同：数据对象是"每资产一条日频 OHLCV 序列"，故以 DataFrame
+每只股票有独立的日频 OHLCV 序列，以 DataFrame
 （标准化列 schema）为传输载体，而非曲线数据点。
 
 标准化列 schema（QuoteFrame）：

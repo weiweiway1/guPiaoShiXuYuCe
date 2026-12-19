@@ -1,5 +1,6 @@
 <template>
   <div class="workspace">
+    <a class="skip-content" href="#main-content">跳转至主内容</a>
     <header class="topbar">
       <div class="frame topbar-inner">
         <Brand />
@@ -16,10 +17,10 @@
         <RouterLink v-else class="login-link" to="/login">登录</RouterLink>
       </div>
     </header>
-    <main class="frame">
+    <main id="main-content" tabindex="-1" class="frame">
       <div class="page-heading">
         <div>
-          <span class="eyebrow">{{ market }}</span>
+
           <h1>{{ pages[route.name] }}</h1>
         </div>
         <div class="actions">
@@ -48,7 +49,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
-import { market, pages, title } from '../lib/theme'
+import { pages, title } from '../lib/theme'
 import Brand from '../components/Brand.vue'
 
 const store = useAppStore()

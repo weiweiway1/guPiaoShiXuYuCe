@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 
 from .. import config
-from ..db import get_conn
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +87,7 @@ def build_dl_inputs(ds: pd.DataFrame, seqs: dict[str, pd.DataFrame],
             continue
         windows = sliding_window_view(M, SEQ_WINDOW, axis=0)  # (T-59, d_seq, 60)
         windows = np.ascontiguousarray(windows.transpose(0, 2, 1))  # (T-59, 60, d_seq)
-        win_dates = seqs[code]["trade_date"].iloc[SEQ_WINDOW - 1:].to_numpy()
+        win_dates = seqs[code]["trade_date"].iloc[SEQ_WINDOW - 1:]
         date2win = {d: i for i, d in enumerate(win_dates)}
         for row_i, d in zip(g.index, g["trade_date"]):
             w = date2win.get(d)

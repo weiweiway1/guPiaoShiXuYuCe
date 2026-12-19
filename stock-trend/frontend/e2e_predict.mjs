@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const BASE = 'http://127.0.0.1:8090'
+const BASE = process.env.TEST_BASE_URL || 'http://127.0.0.1:8090'
 const SHOT_DIR = path.resolve('../artifact/figures')
 const failures = []
 const check = (name, ok, detail = '') => {
@@ -12,6 +12,7 @@ const check = (name, ok, detail = '') => {
   if (!ok) failures.push(name)
 }
 
+if (!process.env.TEST_PASSWORD) throw new Error('请设置测试账号的 TEST_PASSWORD')
 const browser = await chromium.launch()
 const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } })
 const errors = []
@@ -19,7 +20,7 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 page.on('pageerror', (e) => errors.push('EXC ' + e.message))
 
 // 登录态直接注入 localStorage（接口真实登录）
-const login = await page.request.post(BASE + '/api/auth/login', { data: { username: 'admin', password: 'admin123' } })
+const login = await page.request.post(BASE + '/api/auth/login', { data: { username: process.env.TEST_USER || 'admin', password: process.env.TEST_PASSWORD } })
 const { token, ...user } = (await login.json()).data
 await page.addInitScript(([t, u]) => {
   localStorage.setItem('token', t)
@@ -76,10 +77,6 @@ const setReplayDate = async (d) => {
   await dateInput.press('Enter')
   await page.keyboard.press('Escape')
 }
-const clickPredict = async () => {
-  await page.getByRole('button', { name: '开始预测' }).click()
-  return waitPredict()
-}
 // 做一个会改变选择的动作 → 等它触发的自动预测返回 → 等两张图画完
 const autoPredict = async (action) => {
   const respP = waitPredict()
@@ -98,10 +95,11 @@ const expectMoved = async (name, r, expectDate, prevSig) => {
   return sig
 }
 
+const firstPrediction = waitPredict()
 await page.goto(BASE + '/predict')
 
 // ---- 1. 首次进入：不点按钮也自动预测并画图 ----
-const first = await waitPredict()
+const first = await firstPrediction
 await settle()
 check('进入页面自动完成首次预测', first.body.code === 0 && first.body.data?.as_of_date >= '2026-11-18' && (await pageAsOf()) === first.body.data?.as_of_date,
   `as_of_date=${first.body.data?.as_of_date}`)
@@ -134,9 +132,9 @@ r = await autoPredict(() => setReplayDate('2026-11-20'))   // 数据最后一天
 sig = await expectMoved('数据最后一天 2026-11-20 可选并预测', r, '2026-11-20', sig)
 check('数据末尾日期给出"暂不能验证"提示', await page.locator('.replay-warn').isVisible())
 check('回放模式下不显示"当前为实时预测"说明', !(await page.getByText('当前为实时预测', { exact: false }).isVisible()))
-await page.getByRole('button', { name: /看真实走势对比验证/ }).click()
+await page.getByRole('button', { name: /对照实际走势/ }).click()
 await page.waitForTimeout(1500)
-check('数据末尾日期点对比 → 明确提示"之后的行情还没发生"', /还没发生/.test(await page.locator('.verify-summary').first().innerText()))
+check('数据末尾日期点对比 → 明确提示"没有后续行情"', /没有后续行情/.test(await page.locator('.verify-summary').first().innerText()))
 dailyUrls.length = 0
 
 // ---- 5. 连续快速改日期：最终必须停在最后选的日期 ----
@@ -180,7 +178,7 @@ await backP
 await settle()
 r = await autoPredict(() => setReplayDate('2025-06-16'))
 sig = await chartSig()
-await page.getByRole('button', { name: /看真实走势对比验证/ }).click()
+await page.getByRole('button', { name: /对照实际走势/ }).click()
 await page.waitForTimeout(1800)
 const px = await pixelStats({ ...ORANGE, ...TEAL })
 const overlap = px.real.n > 20 && px.pred.n > 20
@@ -191,18 +189,18 @@ check('预测线与真实线画在同一段时间轴上（x 范围重叠）', ov
 const summary = (await page.locator('.verify-summary').first().innerText()).trim()
 const verdictEl = page.locator('.verify-kpi .kpi-value.ok, .verify-kpi .kpi-value.miss')
 const verdict = (await verdictEl.count()) ? (await verdictEl.first().innerText()).trim() : ''
-check('判分卡显示"猜对了/猜错了"且与结论文字一致',
-  /^(✓ 猜对了|✗ 猜错了)$/.test(verdict) && summary.includes(verdict.includes('对了') ? '猜对了' : '猜错了'),
+check('判定与总结文字一致',
+  /^(✓ 命中|✗ 未命中)$/.test(verdict) && summary.endsWith('预测' + verdict.slice(2) + '。'),
   `${verdict} | ${summary}`)
 fs.mkdirSync(SHOT_DIR, { recursive: true })
 await page.screenshot({ path: path.join(SHOT_DIR, 'page-predict-replay-2025.png'), fullPage: true })
 
-// 独立复算：接口行情 → 按训练标签同口径（θ = 0.5·σ60·√h）分三类，与页面判定对照
+// 独立复算：接口行情 → 与页面判定对照
 const d = r.body.data
 const real = (await page.request.get(`${BASE}/api/stocks/daily?stock_code=600519&from=2025-06-16&to=2025-07-20`).then((x) => x.json())).data
-  .filter((x) => x.close > 0 && String(x.trade_date).slice(0, 10) > '2025-06-16').slice(0, d.horizon)
+  .filter((x) => x.close != null && String(x.trade_date).slice(0, 10) > '2025-06-16').slice(0, d.horizon)
 const base = (await page.request.get(`${BASE}/api/stocks/daily?stock_code=600519&from=2025-01-01&to=2025-06-16`).then((x) => x.json())).data
-  .filter((x) => x.close > 0).slice(-60)
+  .filter(x => x.close > 0).slice(-60)
 const returns = base.map(x => x.log_return == null ? NaN : Number(x.log_return))
 const mean = returns.reduce((a, b) => a + b, 0) / 60
 const sigma = Math.sqrt(returns.reduce((sum, r) => sum + (r - mean) ** 2, 0) / 59)
@@ -210,7 +208,7 @@ const limit = .5 * sigma * Math.sqrt(d.horizon)
 const rr = Math.log(real[d.horizon - 1].close / base.at(-1).close)
 const expected = rr > limit ? 'UP' : rr < -limit ? 'DOWN' : 'FLAT'
 check('独立复算三分类结果与页面一致',
-  base.length === 60 && Number.isFinite(limit) && (expected === d.trend_pred) === (verdict === '✓ 猜对了'),
+  base.length === 60 && Number.isFinite(limit) && (expected === d.trend_pred) === (verdict === '✓ 命中'),
   `实际 ${expected}，预测 ${d.trend_pred}，阈值 ${limit}`)
 
 // ---- 9. 随机抽一天 ----
