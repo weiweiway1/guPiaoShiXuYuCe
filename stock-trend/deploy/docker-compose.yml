@@ -1,0 +1,149 @@
+# stock-trend 部署配置 —— 所有容器统一在本文件管理（唯一编排入口）
+# 分组（profiles）按开发阶段逐个启用，避免未完成服务阻塞启动：
+#   默认（无 profile）: mysql, redis          —— 基础设施，始终可用
+#   --profile pipeline  : pipeline            —— M1 数据管道
+#   --profile app       : app-server, model-service, nginx —— M5/M6 阶段启用
+#
+# 常用命令：
+#   docker compose up -d                        # 只启 mysql + redis
+#   docker compose --profile pipeline up -d     # 加启数据管道
+#   docker compose --profile app up -d          # 全栈
+#   docker compose ps                           # 查看全部容器
+#
+# 隔离规约（D8）：compose 项目名/容器名/卷名/镜像名全部 stock-trend 前缀，
+# 与 cny-yield、astock-vol 不共享任何运行时资源。
+
+name: stock-trend
+
+services:
+  mysql:
+    image: mysql:8
+    container_name: stock-mysql
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-stock_root}
+      MYSQL_DATABASE: stock_trend
+      MYSQL_USER: ${MYSQL_USER:-stock}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-stock_pass}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=256M
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    # 仅供 WSL 宿主机开发调试用（环回地址，不对外网暴露）；最终部署可删除
+    ports:
+      - "127.0.0.1:3307:3306"                 # 3306 已被 cny-mysql 开发期占用，错峰
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD:-stock_root}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    container_name: stock-redis
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+    # 仅供 WSL 宿主机开发调试用（环回地址，不对外网暴露）；最终部署可删除
+    ports:
+      - "127.0.0.1:6380:6379"                 # 6379 已被 cny-redis 开发期占用，错峰
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # ---- M1 数据管道（采集/校验/落库/特征/训练/评估）----
+  pipeline:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.python
+    image: stock-trend-pipeline
+    container_name: stock-pipeline
+    restart: unless-stopped
+    profiles: ["pipeline"]
+    environment: &python-env
+      TZ: Asia/Shanghai
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DB: stock_trend
+      MYSQL_USER: ${MYSQL_USER:-stock}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-stock_pass}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      ARTIFACT_DIR: /artifact
+    volumes:
+      - artifact:/artifact
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["python", "-m", "pipeline.jobs.api"]   # FastAPI 管理端点（/jobs/*）
+    expose:
+      - "8000"                                        # 仅内网
+
+  # ---- 推理微服务（与 pipeline 同一镜像，不同入口）----
+  model-service:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.python
+    image: stock-trend-model-service
+    container_name: stock-model-service
+    restart: unless-stopped
+    profiles: ["app"]
+    environment: *python-env
+    volumes:
+      - artifact:/artifact:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: ["uvicorn", "model_service.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    expose:
+      - "8000"                                        # 仅内网
+
+  # ---- 业务主服务（Spring Boot 3 / Java 17）----
+  app-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.java
+    image: stock-trend-app-server
+    container_name: stock-app-server
+    restart: unless-stopped
+    profiles: ["app"]
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_PROFILES_ACTIVE: docker
+    ports:
+      - "8091:8080"                                   # 对外；8081 为 cny-yield 占用，开发期错峰
+    volumes:
+      - artifact:/artifact:ro                         # 只读：实验 DM 矩阵/图表文件
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ---- 前端（Node 构建 + Nginx 静态托管与反向代理）----
+  nginx:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    image: stock-trend-nginx
+    container_name: stock-nginx
+    restart: unless-stopped
+    profiles: ["app"]
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "8090:80"                                     # 对外；8080 为 cny-yield 占用，开发期错峰
+    depends_on:
+      - app-server
+
+volumes:
+  mysql_data:
+  artifact:        # 模型工件 /artifact/{models,parquet,experiments}

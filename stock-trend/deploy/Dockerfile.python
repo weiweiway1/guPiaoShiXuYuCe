@@ -1,0 +1,26 @@
+# pipeline 与 model-service 共用的 Python 镜像（同镜像不同入口）
+FROM python:3.11-slim
+
+ENV TZ=Asia/Shanghai \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TZ_FILE_OK=1
+
+WORKDIR /srv
+
+# 依赖层（单独 COPY 加快重建）
+COPY pipeline/requirements.txt /srv/pipeline/requirements.txt
+# CJK 字体（matplotlib 论文图表中文标注，硬规约十二-10）
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+# torch CPU 版走 pytorch 官方 CPU 源（避免拉取数 GB 的 CUDA 依赖）
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir -r /srv/pipeline/requirements.txt \
+    -i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 代码层（model-service 目录含连字符，映射为可导入的 model_service 包）
+COPY pipeline /srv/pipeline
+COPY model-service /srv/model_service
+
+# 默认入口 = pipeline 的 jobs 管理端点；model-service 服务在 compose 里覆写 command
+CMD ["python", "-m", "pipeline.jobs.api"]

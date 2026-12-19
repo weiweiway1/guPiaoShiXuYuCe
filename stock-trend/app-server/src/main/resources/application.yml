@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: stock-trend-app-server
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3307/stock_trend?useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf8
+    username: stock
+    password: stock_pass
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6380
+
+server:
+  port: 8080
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+app:
+  # 数据快照定死（2010-01-04 ~ 2026-11-20, data_version=3）：自动更新链关闭；
+  # 手动更新入口保留（管理页"手动触发增量更新"）
+  auto-update-enabled: false
+  model-service-base-url: http://127.0.0.1:8002
+  pipeline-base-url: http://127.0.0.1:8001
+  artifact-dir: ./artifact
+  jwt:
+    secret: stock-trend-jwt-secret-please-change-in-production-0123456789
+    expire-hours: 2

@@ -1,0 +1,17 @@
+# stock-trend pipeline / model-service 共享镜像依赖
+akshare>=1.14.0
+pandas>=2.0
+numpy
+pyarrow>=14.0
+PyMySQL>=1.1.0
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-dotenv>=1.0
+requests
+redis>=5.0               # 数据更新链：预测缓存清理
+scipy                    # DM 检验分布
+matplotlib>=3.8          # 论文实验图表生成（CJK 字体在镜像层安装）
+scikit-learn>=1.4        # Logistic 基线
+xgboost>=2.0             # 机器学习强基线（答辩必备对比）
+statsmodels>=0.14        # ARIMA 辅助回归对照（可选）
+# torch 走 CPU 官方源，在 Dockerfile.python 单独安装
